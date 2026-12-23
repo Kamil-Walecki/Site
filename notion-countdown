@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Countdown Timer</title>
+<style>
+  :root { color-scheme: light dark; --fg: #37352f; --muted: #888; --line: #e5e5e5; --soft: #f4f4f2; --accent: #37352f; }
+  @media (prefers-color-scheme: dark) {
+    :root { --fg: #e8e8e6; --muted: #999; --line: #383838; --soft: #242424; --accent: #e8e8e6; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 18px; font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; color: var(--fg); background: transparent; }
+  .timer { max-width: 430px; margin: 0 auto; padding: 22px; border: 1px solid var(--line); border-radius: 14px; text-align: center; }
+  .eyebrow { font-size: 11px; letter-spacing: .12em; color: var(--muted); font-weight: 650; }
+  .clock { font-size: clamp(52px, 13vw, 76px); line-height: 1.15; font-weight: 650; letter-spacing: -.055em; font-variant-numeric: tabular-nums; margin: 15px 0 7px; }
+  .status { min-height: 20px; font-size: 12px; color: var(--muted); font-weight: 650; letter-spacing: .07em; }
+  .status.overdue { color: #d65b50; }
+  .status.done { color: #26966f; }
+  .controls { display: flex; justify-content: center; gap: 8px; flex-wrap: wrap; margin-top: 20px; }
+  button { border: 1px solid var(--line); border-radius: 8px; background: var(--soft); color: var(--fg); padding: 10px 15px; font-size: 13px; font-weight: 600; cursor: pointer; }
+  button.primary { background: var(--accent); color: Canvas; border-color: var(--accent); }
+  .settings { display: flex; justify-content: center; align-items: center; gap: 9px; margin-top: 20px; color: var(--muted); font-size: 12px; }
+  input { width: 66px; padding: 7px 8px; border: 1px solid var(--line); border-radius: 7px; background: transparent; color: var(--fg); font: inherit; text-align: center; }
+  .detail { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line); display: grid; grid-template-columns: 1fr 1fr; gap: 12px; text-align: left; }
+  .detail span { display: block; color: var(--muted); font-size: 11px; margin-bottom: 4px; }
+  .detail strong { font-size: 13px; font-variant-numeric: tabular-nums; }
+  .hint { margin-top: 13px; color: var(--muted); font-size: 10px; line-height: 1.45; }
+</style>
+</head>
+<body>
+<div class="timer">
+  <div class="eyebrow">COUNTDOWN</div>
+  <div id="clock" class="clock">60:00</div>
+  <div id="status" class="status">READY</div>
+  <div class="controls">
+    <button id="start" class="primary">START / RESET</button>
+    <button id="pause">PAUSE</button>
+  </div>
+  <div class="settings">
+    <label for="minutes">Duration</label>
+    <input id="minutes" type="number" min="1" max="1440" step="1" value="60">
+    <span>minutes</span>
+  </div>
+  <div class="detail">
+    <div><span>Started</span><strong id="started">—</strong></div>
+    <div><span>Due</span><strong id="due">—</strong></div>
+  </div>
+  <div class="hint">State is saved in this browser. Reopening this page recalculates the timer from the saved end time.</div>
+</div>
+<script>
+(() => {
+  const KEY = "notion-countdown-timer-v1";
+  const $ = id => document.getElementById(id);
+  let state = null;
+  let interval = null;
+
+  const fmt = seconds => {
+    seconds = Math.max(0, Math.floor(seconds));
+    const h = Math.floor(seconds / 3600);
+    const m = Math.floor((seconds % 3600) / 60);
+    const s = seconds % 60;
+    return h > 0
+      ? `${String(h).padStart(2,"0")}:${String(m).padStart(2,"0")}:${String(s).padStart(2,"0")}`
+      : `${String(m).padStart(2,"0")}:${String(s).padStart(2,"0")}`;
+  };
+  const time = ms => new Date(ms).toLocaleTimeString([], {hour:"2-digit", minute:"2-digit"});
+  const save = () => localStorage.setItem(KEY, JSON.stringify(state));
+  const load = () => {
+    try { state = JSON.parse(localStorage.getItem(KEY)); } catch (_) { state = null; }
+    if (!state || !["running","paused","finished"].includes(state.status)) state = null;
+  };
+  const render = () => {
+    const now = Date.now();
+    let remaining, label = "READY", cls = "";
+    if (!state) {
+      remaining = Number($("minutes").value || 60) * 60;
+    } else if (state.status === "paused") {
+      remaining = state.remainingMs / 1000;
+      label = "PAUSED";
+    } else {
+      const diff = state.endAt - now;
+      if (diff > 0) {
+        remaining = diff / 1000;
+        label = "COUNTING DOWN";
+      } else {
+        remaining = 0;
+        label = "COUNTDOWN FINISHED";
+        cls = "done";
+        const overdue = Math.floor((now - state.endAt) / 1000);
+        if (overdue > 0) {
+          label = `${fmt(overdue)} OVERDUE`;
+          cls = "overdue";
+        }
+      }
+    }
+    $("clock").textContent = state && state.status !== "paused" && state.endAt <= now
+      ? `+${fmt(Math.floor((now - state.endAt) / 1000))}`
+      : fmt(remaining);
+    $("status").textContent = label;
+    $("status").className = `status ${cls}`;
+    $("started").textContent = state?.startedAt ? time(state.startedAt) : "—";
+    $("due").textContent = state?.endAt ? time(state.endAt) : "—";
+    $("pause").textContent = state?.status === "paused" ? "RESUME" : "PAUSE";
+    $("pause").disabled = !state || state.status === "finished" || (state.status === "running" && state.endAt <= now);
+    $("pause").style.opacity = $("pause").disabled ? ".45" : "1";
+  };
+  const start = () => {
+    const minutes = Math.max(1, Math.min(1440, Number($("minutes").value) || 60));
+    $("minutes").value = minutes;
+    const now = Date.now();
+    state = { status:"running", startedAt:now, endAt:now + minutes * 60000, durationMs:minutes * 60000 };
+    save(); render();
+  };
+  const pauseResume = () => {
+    if (!state) return;
+    const now = Date.now();
+    if (state.status === "paused") {
+      state.status = "running";
+      state.endAt = now + state.remainingMs;
+      delete state.remainingMs;
+    } else if (state.status === "running" && state.endAt > now) {
+      state.remainingMs = state.endAt - now;
+      state.status = "paused";
+    }
+    save(); render();
+  };
+  $("start").addEventListener("click", start);
+  $("pause").addEventListener("click", pauseResume);
+  $("minutes").addEventListener("change", () => {
+    const v = Math.max(1, Math.min(1440, Number($("minutes").value) || 60));
+    $("minutes").value = v;
+    if (!state) render();
+  });
+  load();
+  if (state?.durationMs) $("minutes").value = Math.round(state.durationMs / 60000);
+  render();
+  interval = setInterval(render, 250);
+  document.addEventListener("visibilitychange", render);
+})();
+</script>
+</body>
+</html>
